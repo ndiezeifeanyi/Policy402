@@ -42,7 +42,7 @@ No off-chain rate limiter or prompt filter is relied upon as the primary securit
 | Circle Testnet USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (6 decimals) |
 | Deployed `AgentPolicyVault` | `<VAULT_ADDRESS>` |
 | BaseScan Vault Link | `https://sepolia.basescan.org/address/<VAULT_ADDRESS>` |
-| Live Vercel URL | `<LIVE_VERCEL_URL>` |
+| Live Vercel URL | https://policy403.vercel.app/ |
 
 ---
 
