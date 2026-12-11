@@ -26,7 +26,6 @@ import {
   createPublicClient,
   createWalletClient,
   custom,
-  formatUnits,
   http,
   parseUnits,
   type Address,
