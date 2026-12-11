@@ -1,0 +1,12 @@
+.env
+.env.*
+contracts/.env
+web/.env.local
+node_modules
+.next
+contracts/out
+contracts/cache
+contracts/broadcast
+!.env.example
+!contracts/.env.example
+!web/.env.example
