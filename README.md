@@ -40,8 +40,8 @@ No off-chain rate limiter or prompt filter is relied upon as the primary securit
 | Network | Base Sepolia Testnet (`Chain ID: 84532` / `0x14a34`) |
 | Explorer | `https://sepolia.basescan.org` |
 | Circle Testnet USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (6 decimals) |
-| Deployed `AgentPolicyVault` | `<VAULT_ADDRESS>` |
-| BaseScan Vault Link | `https://sepolia.basescan.org/address/<VAULT_ADDRESS>` |
+| Deployed `AgentPolicyVault` | `0x92bc42d93fe5a37f7a8bc4Cc1D7F97eDA5242c8B` |
+| BaseScan Vault Link | https://sepolia.basescan.org/address/0x92bc42d93fe5a37f7a8bc4Cc1D7F97eDA5242c8B |
 | Live Vercel URL | https://policy403.vercel.app/ |
 
 ---
