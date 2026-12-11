@@ -79,11 +79,17 @@ export function getPublicClient() {
 }
 
 export function getAgentClients() {
-  const { rpcUrl, agentPrivateKey } = getServerConfig();
+  const { rpcUrl, agentPrivateKey, agentAddress } = getServerConfig();
   if (!agentPrivateKey) {
     throw new Error("AGENT_PRIVATE_KEY is missing or invalid");
   }
   const agentAccount = privateKeyToAccount(agentPrivateKey);
+  if (
+    agentAddress &&
+    agentAccount.address.toLowerCase() !== agentAddress.toLowerCase()
+  ) {
+    throw new Error("AGENT_PRIVATE_KEY does not match NEXT_PUBLIC_AGENT_ADDRESS");
+  }
   const walletClient = createWalletClient({
     account: agentAccount,
     chain: baseSepolia,
@@ -155,26 +161,40 @@ export async function withAgentLock<T>(fn: () => Promise<T>): Promise<T> {
 
 const rateLimitBuckets = new Map<string, number[]>();
 
-export function checkRateLimit(req: Request, maxPerMin = 5): boolean {
+export type RateLimitResult =
+  | { allowed: true }
+  | { allowed: false; retryAfterSeconds: number };
+
+export function checkRateLimit(
+  req: Request,
+  route: string,
+  maxPerMin = 20
+): RateLimitResult {
   const forwarded = req.headers.get("x-forwarded-for");
   const realIp = req.headers.get("x-real-ip");
   const ip =
     forwarded?.split(",")[0]?.trim() || realIp?.trim() || "local";
+  const bucketKey = `${ip}:${route}`;
 
   const now = Date.now();
   const windowStart = now - 60_000;
-  const timestamps = (rateLimitBuckets.get(ip) ?? []).filter(
+  const timestamps = (rateLimitBuckets.get(bucketKey) ?? []).filter(
     (ts) => ts > windowStart
   );
 
   if (timestamps.length >= maxPerMin) {
-    rateLimitBuckets.set(ip, timestamps);
-    return false;
+    rateLimitBuckets.set(bucketKey, timestamps);
+    const oldest = timestamps[0] ?? now;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldest + 60_000 - now) / 1000)
+    );
+    return { allowed: false, retryAfterSeconds };
   }
 
   timestamps.push(now);
-  rateLimitBuckets.set(ip, timestamps);
-  return true;
+  rateLimitBuckets.set(bucketKey, timestamps);
+  return { allowed: true };
 }
 
 export const redeemedTxHashes = new Set<string>();

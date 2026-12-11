@@ -27,10 +27,19 @@ export async function POST(req: Request) {
     );
   }
 
-  if (!checkRateLimit(req)) {
+  const rl = checkRateLimit(req, "/api/agent/attack");
+  if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Rate limit exceeded. Please wait a minute and retry." },
-      { status: 429 }
+      {
+        error: `Rate limit exceeded. Retry in ${rl.retryAfterSeconds}s.`,
+        retryAfterSeconds: rl.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rl.retryAfterSeconds),
+        },
+      }
     );
   }
 
@@ -142,6 +151,18 @@ export async function POST(req: Request) {
       revertReason = classified.revertReason;
     }
 
+    const expectedReason =
+      attackType === "overspend"
+        ? "ExceedsPerTxLimit"
+        : "RecipientNotWhitelisted";
+    const guardrailNote =
+      revertReason !== expectedReason
+        ? {
+            expectedReason,
+            note: "Blocked by a different guardrail",
+          }
+        : {};
+
     // Step B: Broadcast real reverting tx for an authentic BaseScan receipt
     try {
       const txHash = await walletClient.writeContract({
@@ -165,6 +186,7 @@ export async function POST(req: Request) {
             mode: "onchain_reverted",
             attackType,
             revertReason,
+            ...guardrailNote,
             txHash,
             explorerUrl: explorerTxUrl(txHash),
             attemptedAmount: attackAmount.toString(),
@@ -190,6 +212,7 @@ export async function POST(req: Request) {
           mode: "simulated_against_live_state",
           attackType,
           revertReason,
+          ...guardrailNote,
           attemptedAmount: attackAmount.toString(),
           attemptedUsd,
           attemptedRecipient: attackRecipient,

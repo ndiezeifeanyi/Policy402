@@ -99,10 +99,19 @@ export async function POST(req: Request) {
     );
   }
 
-  if (!checkRateLimit(req)) {
+  const rl = checkRateLimit(req, "/api/tools/research");
+  if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Rate limit exceeded. Please wait a minute and retry." },
-      { status: 429 }
+      {
+        error: `Rate limit exceeded. Retry in ${rl.retryAfterSeconds}s.`,
+        retryAfterSeconds: rl.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rl.retryAfterSeconds),
+        },
+      }
     );
   }
 
@@ -189,7 +198,9 @@ export async function POST(req: Request) {
   }
 
   const txHash = paymentHeader as Hex;
-  const verified = verifyChallenge(body.challenge, prompt);
+  const verified = verifyChallenge(body.challenge, prompt, {
+    graceSeconds: 120,
+  });
   if (!verified.valid) {
     return NextResponse.json(
       { error: `Invalid challenge: ${verified.reason}` },
@@ -198,6 +209,7 @@ export async function POST(req: Request) {
   }
 
   const { challenge } = verified;
+  const isInGraceWindow = challenge.expiry < Math.floor(Date.now() / 1000);
   if (
     challenge.recipient.toLowerCase() !== config.merchantAddress.toLowerCase() ||
     challenge.amount !== RESEARCH_PRICE.toString()
@@ -219,10 +231,12 @@ export async function POST(req: Request) {
 
   try {
     const publicClient = getPublicClient();
-    const receipt = await publicClient.waitForTransactionReceipt({
-      hash: txHash,
-      timeout: 10_000,
-    });
+    const receipt = isInGraceWindow
+      ? await publicClient.getTransactionReceipt({ hash: txHash })
+      : await publicClient.waitForTransactionReceipt({
+          hash: txHash,
+          timeout: 10_000,
+        });
 
     if (receipt.status !== "success") {
       redeemedTxHashes.delete(key);

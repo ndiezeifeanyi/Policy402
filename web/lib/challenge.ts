@@ -67,7 +67,8 @@ export type VerifyChallengeResult =
 
 export function verifyChallenge(
   challenge: unknown,
-  expectedPrompt?: string
+  expectedPrompt?: string,
+  options?: { graceSeconds?: number }
 ): VerifyChallengeResult {
   if (!challenge || typeof challenge !== "object") {
     return { valid: false, reason: "Missing challenge payload" };
@@ -110,7 +111,8 @@ export function verifyChallenge(
   }
 
   const now = Math.floor(Date.now() / 1000);
-  if (expiry < now) {
+  const graceSeconds = Math.max(0, options?.graceSeconds ?? 0);
+  if (expiry + graceSeconds < now) {
     return { valid: false, reason: "Challenge expired" };
   }
 

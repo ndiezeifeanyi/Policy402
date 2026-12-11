@@ -80,6 +80,8 @@ interface AttackResultState {
   mode?: "onchain_reverted" | "simulated_against_live_state";
   attackType?: "overspend" | "scammer";
   revertReason?: string;
+  expectedReason?: string;
+  note?: string;
   txHash?: string;
   explorerUrl?: string;
   attemptedUsd?: string;
@@ -118,6 +120,23 @@ function extractErrorCode(err: unknown): number | undefined {
 
 function formatShortAddress(addr: string): string {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+}
+
+function getRateLimitMessage(
+  res: Response,
+  data?: { retryAfterSeconds?: unknown }
+): string | null {
+  if (res.status !== 429) return null;
+  if (
+    typeof data?.retryAfterSeconds === "number" &&
+    Number.isFinite(data.retryAfterSeconds)
+  ) {
+    return `Rate limited, retry in ${Math.max(1, Math.ceil(data.retryAfterSeconds))}s`;
+  }
+  const headerVal = res.headers.get("Retry-After");
+  const parsed = headerVal ? Number(headerVal) : NaN;
+  const seconds = Number.isFinite(parsed) ? Math.max(1, Math.ceil(parsed)) : 60;
+  return `Rate limited, retry in ${seconds}s`;
 }
 
 function extractReadableTxError(err: unknown): string {
@@ -716,7 +735,17 @@ export default function HomePage() {
         status?: number;
         challenge?: SignedChallenge;
         error?: string;
+        retryAfterSeconds?: number;
       };
+
+      const rl1 = getRateLimitMessage(res1, data1);
+      if (rl1) {
+        setAgentState({
+          step: "error",
+          errorText: rl1,
+        });
+        return;
+      }
 
       if (res1.status !== 402 || !data1.challenge) {
         setAgentState({
@@ -749,9 +778,21 @@ export default function HomePage() {
         errorType?: string;
         message?: string;
         error?: string;
+        retryAfterSeconds?: number;
         txHash?: string;
         explorerUrl?: string;
       };
+
+      const rl2 = getRateLimitMessage(res2, data2);
+      if (rl2) {
+        setAgentState({
+          step: "error",
+          http402Status: "HTTP 402 Payment Required ($0.10 USDC)",
+          requestId: challenge.requestId,
+          errorText: rl2,
+        });
+        return;
+      }
 
       if (res2.status !== 200 || data2.errorType === "infra") {
         setAgentState({
@@ -827,8 +868,24 @@ export default function HomePage() {
         source?: "gemini" | "fallback";
         report?: string;
         error?: string;
+        retryAfterSeconds?: number;
         explorerUrl?: string;
       };
+
+      const rl3 = getRateLimitMessage(res3, data3);
+      if (rl3) {
+        setAgentState({
+          step: "error",
+          http402Status: "HTTP 402 Payment Required ($0.10 USDC)",
+          requestId: challenge.requestId,
+          payStatus: payBanner,
+          payTone,
+          payTxHash: data2.txHash,
+          payExplorerUrl: data2.explorerUrl,
+          errorText: rl3,
+        });
+        return;
+      }
 
       if (!res3.ok || !data3.ok || !data3.report) {
         setAgentState({
@@ -896,6 +953,8 @@ export default function HomePage() {
         mode?: "onchain_reverted" | "simulated_against_live_state";
         attackType?: "overspend" | "scammer";
         revertReason?: string;
+        expectedReason?: string;
+        note?: string;
         txHash?: string;
         explorerUrl?: string;
         attemptedUsd?: string;
@@ -904,7 +963,17 @@ export default function HomePage() {
         errorType?: string;
         message?: string;
         error?: string;
+        retryAfterSeconds?: number;
       };
+
+      const rlAttack = getRateLimitMessage(res, data);
+      if (rlAttack) {
+        setAttackResult({
+          status: "infra",
+          message: rlAttack,
+        });
+        return;
+      }
 
       if (res.status === 409) {
         setAttackResult({
@@ -932,6 +1001,8 @@ export default function HomePage() {
         mode: data.mode,
         attackType: data.attackType ?? attackType,
         revertReason: data.revertReason,
+        expectedReason: data.expectedReason,
+        note: data.note,
         txHash: data.txHash,
         explorerUrl: data.explorerUrl,
         attemptedUsd: data.attemptedUsd,
@@ -941,7 +1012,9 @@ export default function HomePage() {
       pushSessionEntry({
         id: `session-atk-${data.txHash ?? attackType}-${sessionFeed.length + 1}`,
         kind: "blocked",
-        label: `Attack Blocked: ${data.revertReason || "Reverted"}`,
+        label: data.note
+          ? `Attack Blocked (${data.note}: ${data.revertReason || "Reverted"})`
+          : `Attack Blocked: ${data.revertReason || "Reverted"}`,
         detail:
           attackType === "overspend"
             ? `Attempted ${data.attemptedUsd ?? "overspend"} (${data.mode === "onchain_reverted" ? "reverted onchain" : "simulated"})`
@@ -982,9 +1055,12 @@ export default function HomePage() {
         )
       : 0;
 
-  const overspendLabel = vaultStatus
-    ? `Simulate $${formatUsdc(vaultStatus.maxPerTx + 1n)} Overspend Attack`
-    : "Simulate $0.250001 Overspend Attack";
+  const overspendSubtext = vaultStatus
+    ? `Attempts $${formatUsdc(vaultStatus.maxPerTx + 1n)} vs $${formatUsdc(vaultStatus.maxPerTx)} cap`
+    : "Attempts $0.250001 vs $0.25 cap";
+
+  const isLocalRpc =
+    config.rpcUrl.includes("localhost") || config.rpcUrl.includes("127.0.0.1");
 
   const showRestoreAgent = Boolean(
     vaultStatus &&
@@ -1077,6 +1153,15 @@ export default function HomePage() {
         {walletError && (
           <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
             {walletError}
+          </div>
+        )}
+
+        {isLocalRpc && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>
+              Local test RPC detected - BaseScan links will not resolve.
+            </span>
           </div>
         )}
 
@@ -1518,7 +1603,7 @@ export default function HomePage() {
                       }`}
                     >
                       <span>2. Settlement: {agentState.payStatus}</span>
-                      {agentState.payExplorerUrl && (
+                      {agentState.payTxHash && agentState.payExplorerUrl && (
                         <a
                           href={agentState.payExplorerUrl}
                           target="_blank"
@@ -1581,9 +1666,12 @@ export default function HomePage() {
                   type="button"
                   disabled={agentBusy || !config.isConfigured}
                   onClick={() => void handleSimulateAttack("overspend")}
-                  className="rounded-xl border border-red-500/40 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed px-3.5 py-2.5 text-xs font-semibold text-red-100 transition cursor-pointer"
+                  className="rounded-xl border border-red-500/40 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed px-3.5 py-2.5 text-xs font-semibold text-red-100 transition cursor-pointer flex flex-col items-center justify-center gap-0.5 text-center"
                 >
-                  {overspendLabel}
+                  <span>Simulate Overspend Attack (cap + 1 unit)</span>
+                  <span className="text-[11px] font-normal font-mono text-red-200/80">
+                    {overspendSubtext}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1598,7 +1686,13 @@ export default function HomePage() {
               {attackResult && (
                 <div>
                   {attackResult.status === "blocked" && (
-                    <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-4 space-y-2 text-xs">
+                    <div
+                      className={`rounded-xl border p-4 space-y-2 text-xs ${
+                        attackResult.note
+                          ? "border-amber-500/60 bg-amber-950/30"
+                          : "border-red-500/60 bg-red-950/60"
+                      }`}
+                    >
                       <div className="flex items-center justify-between flex-wrap gap-2">
                         <span className="text-sm font-bold tracking-wide text-red-200">
                           BLOCKED BY SMART CONTRACT
@@ -1613,6 +1707,14 @@ export default function HomePage() {
                           </span>
                         )}
                       </div>
+                      {attackResult.note && (
+                        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-amber-200 font-medium">
+                          {attackResult.note}
+                          {attackResult.expectedReason
+                            ? ` (expected ${attackResult.expectedReason}, got ${attackResult.revertReason})`
+                            : ""}
+                        </div>
+                      )}
                       <div className="text-red-100">
                         Solidity Custom Error:{" "}
                         <code className="font-mono font-bold text-white">
@@ -1623,7 +1725,7 @@ export default function HomePage() {
                         Attempted {attackResult.attemptedUsd} to{" "}
                         {attackResult.attemptedRecipient}
                       </div>
-                      {attackResult.explorerUrl && (
+                      {attackResult.txHash && attackResult.explorerUrl && (
                         <a
                           href={attackResult.explorerUrl}
                           target="_blank"
@@ -1645,7 +1747,9 @@ export default function HomePage() {
 
                   {attackResult.status === "infra" && (
                     <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-200">
-                      Infrastructure / RPC Error: {attackResult.message}
+                      {attackResult.message?.startsWith("Rate limited")
+                        ? attackResult.message
+                        : `Infrastructure / RPC Error: ${attackResult.message}`}
                     </div>
                   )}
                 </div>
@@ -1708,7 +1812,7 @@ export default function HomePage() {
                     <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] uppercase tracking-wider text-slate-300">
                       {item.source}
                     </span>
-                    {item.explorerUrl && (
+                    {item.txHash && item.explorerUrl && (
                       <a
                         href={item.explorerUrl}
                         target="_blank"

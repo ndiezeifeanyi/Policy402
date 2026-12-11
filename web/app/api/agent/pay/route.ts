@@ -25,10 +25,19 @@ export async function POST(req: Request) {
     );
   }
 
-  if (!checkRateLimit(req)) {
+  const rl = checkRateLimit(req, "/api/agent/pay");
+  if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Rate limit exceeded. Please wait a minute and retry." },
-      { status: 429 }
+      {
+        error: `Rate limit exceeded. Retry in ${rl.retryAfterSeconds}s.`,
+        retryAfterSeconds: rl.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rl.retryAfterSeconds),
+        },
+      }
     );
   }
 
