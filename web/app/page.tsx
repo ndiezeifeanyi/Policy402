@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -29,6 +29,7 @@ import {
   http,
   parseUnits,
   type Address,
+  type EIP1193Provider,
   type Hex,
 } from "viem";
 import {
@@ -166,6 +167,7 @@ export default function HomePage() {
   );
 
   // Wallet state
+  const eip6963ProviderRef = useRef<EIP1193Provider | null>(null);
   const [account, setAccount] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
   const [ownerUsdcBalance, setOwnerUsdcBalance] = useState<bigint | null>(null);
@@ -323,11 +325,51 @@ export default function HomePage() {
     void refreshOnchainLogs();
   }, [mounted, refreshVaultData, refreshOnchainLogs]);
 
-  // MetaMask event subscriptions
-  useEffect(() => {
-    if (!mounted || typeof window === "undefined" || !window.ethereum) return;
+  const resolveInjectedProvider = useCallback((): EIP1193Provider | null => {
+    if (eip6963ProviderRef.current) return eip6963ProviderRef.current;
+    if (typeof window === "undefined" || !window.ethereum) return null;
+    const maybeMulti = window.ethereum as EIP1193Provider & {
+      providers?: Array<EIP1193Provider & { isMetaMask?: boolean }>;
+    };
+    if (Array.isArray(maybeMulti.providers) && maybeMulti.providers.length > 0) {
+      return (
+        maybeMulti.providers.find((p) => p.isMetaMask) ?? maybeMulti.providers[0]
+      );
+    }
+    return window.ethereum;
+  }, []);
 
-    const eth = window.ethereum as {
+  // MetaMask & EIP-6963 discovery + event subscriptions
+  useEffect(() => {
+    if (!mounted || typeof window === "undefined") return;
+
+    const handleAnnounce = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          info?: { rdns?: string; name?: string };
+          provider?: EIP1193Provider;
+        }>
+      ).detail;
+      if (!detail?.provider) return;
+      const isMetaMask =
+        detail.info?.rdns === "io.metamask" ||
+        detail.info?.name?.toLowerCase().includes("metamask");
+      if (isMetaMask || !eip6963ProviderRef.current) {
+        eip6963ProviderRef.current = detail.provider;
+      }
+    };
+
+    window.addEventListener("eip6963:announceProvider", handleAnnounce);
+    window.dispatchEvent(new Event("eip6963:requestProvider"));
+
+    const provider = resolveInjectedProvider();
+    if (!provider) {
+      return () => {
+        window.removeEventListener("eip6963:announceProvider", handleAnnounce);
+      };
+    }
+
+    const eth = provider as {
       request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
       on?: (event: string, listener: (...args: unknown[]) => void) => void;
       removeListener?: (
@@ -365,16 +407,17 @@ export default function HomePage() {
     eth.on?.("chainChanged", handleChainChanged);
 
     return () => {
+      window.removeEventListener("eip6963:announceProvider", handleAnnounce);
       eth.removeListener?.("accountsChanged", handleAccountsChanged);
       eth.removeListener?.("chainChanged", handleChainChanged);
     };
-  }, [mounted]);
+  }, [mounted, resolveInjectedProvider]);
 
   const ensureBaseSepoliaChain = useCallback(async () => {
-    if (typeof window === "undefined" || !window.ethereum) {
+    const eth = resolveInjectedProvider();
+    if (!eth) {
       throw new Error("MetaMask (window.ethereum) is not available");
     }
-    const eth = window.ethereum;
 
     try {
       await eth.request({
@@ -401,11 +444,21 @@ export default function HomePage() {
       }
     }
     setChainId(BASE_SEPOLIA_CHAIN_ID);
-  }, []);
+  }, [resolveInjectedProvider]);
 
   const connectWallet = useCallback(async () => {
-    if (typeof window === "undefined" || !window.ethereum) {
-      setWalletError("MetaMask not detected. Install MetaMask to connect.");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("eip6963:requestProvider"));
+    }
+    let provider = resolveInjectedProvider();
+    if (!provider && typeof window !== "undefined") {
+      await new Promise((r) => setTimeout(r, 150));
+      provider = resolveInjectedProvider();
+    }
+    if (!provider) {
+      setWalletError(
+        "MetaMask not detected. Make sure MetaMask is unlocked, enabled for this site in Chrome extensions, and not in Incognito or an embedded preview."
+      );
       return;
     }
 
@@ -414,7 +467,7 @@ export default function HomePage() {
     try {
       const walletClient = createWalletClient({
         chain: baseSepolia,
-        transport: custom(window.ethereum),
+        transport: custom(provider),
       });
       const addresses = await walletClient.requestAddresses();
       if (!addresses[0]) {
@@ -428,7 +481,7 @@ export default function HomePage() {
     } finally {
       setWalletBusy(false);
     }
-  }, [ensureBaseSepoliaChain, refreshVaultData]);
+  }, [ensureBaseSepoliaChain, refreshVaultData, resolveInjectedProvider]);
 
   const isOwner = Boolean(
     account &&
@@ -446,15 +499,16 @@ export default function HomePage() {
   );
 
   const getConnectedWalletClient = useCallback(() => {
-    if (typeof window === "undefined" || !window.ethereum || !account) {
+    const provider = resolveInjectedProvider();
+    if (!provider || !account) {
       throw new Error("Connect your MetaMask wallet first");
     }
     return createWalletClient({
       account,
       chain: baseSepolia,
-      transport: custom(window.ethereum),
+      transport: custom(provider),
     });
-  }, [account]);
+  }, [account, resolveInjectedProvider]);
 
   const handleDeposit = async () => {
     if (!config.vaultAddress || !account) return;
