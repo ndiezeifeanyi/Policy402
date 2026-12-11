@@ -20,8 +20,8 @@ export interface ServerConfig {
   agentAddress: Address | null;
   rpcUrl: string;
   agentPrivateKey: Hex | null;
-  geminiApiKey: string;
-  geminiModel: string;
+  openaiApiKey: string;
+  openaiModel: string;
   demoDisabled: boolean;
 }
 
@@ -32,9 +32,8 @@ export function getServerConfig(): ServerConfig {
   const rawAgent = process.env.NEXT_PUBLIC_AGENT_ADDRESS?.trim() ?? "";
   const rpcUrl = process.env.RPC_URL?.trim() || "https://sepolia.base.org";
   const rawAgentKey = process.env.AGENT_PRIVATE_KEY?.trim() ?? "";
-  const geminiApiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
-  const geminiModel =
-    process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const openaiApiKey = process.env.OPENAI_API_KEY?.trim() ?? "";
+  const openaiModel = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
   const demoDisabled = process.env.DEMO_DISABLED?.trim() === "true";
 
   if (!isAddress(rawVault)) {
@@ -60,8 +59,8 @@ export function getServerConfig(): ServerConfig {
     agentAddress,
     rpcUrl,
     agentPrivateKey,
-    geminiApiKey,
-    geminiModel,
+    openaiApiKey,
+    openaiModel,
     demoDisabled,
   };
 }

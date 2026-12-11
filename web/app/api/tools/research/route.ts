@@ -22,7 +22,7 @@ function buildFallbackReport(prompt: string): string {
     `• Scope: Research brief generated for "${topic}" via Policy402 pay-per-call endpoint.`,
     "• Settlement Verification: $0.10 USDC transfer was verified directly against Base Sepolia AgentPaymentSettled event logs.",
     "• Policy Enforcement: Onchain vault guardrails constrained the autonomous agent within its approved per-transaction and UTC daily caps.",
-    "• Operational Note: Live Gemini synthesis was unavailable or not configured, so this deterministic summary was returned.",
+    "• Operational Note: Live OpenAI synthesis was unavailable or not configured, so this deterministic summary was returned.",
   ].join("\n");
 }
 
@@ -30,7 +30,7 @@ async function generateReport(
   prompt: string,
   apiKey: string,
   model: string
-): Promise<{ source: "gemini" | "fallback"; report: string }> {
+): Promise<{ source: "openai" | "fallback"; report: string }> {
   if (!apiKey) {
     return { source: "fallback", report: buildFallbackReport(prompt) };
   }
@@ -39,28 +39,26 @@ async function generateReport(
   const timer = setTimeout(() => controller.abort(), 6_000);
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent`;
-    const response = await fetch(url, {
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        contents: [
+        model,
+        messages: [
           {
-            parts: [
-              {
-                text: `Provide exactly 4 concise plain-text bullet insights (starting each line with "• ") on the following topic. Do not use HTML or markdown headings.\n\nTopic: ${prompt.trim()}`,
-              },
-            ],
+            role: "system",
+            content:
+              "You are a concise fintech research analyst. Respond with plain text only — no HTML or markdown headings.",
+          },
+          {
+            role: "user",
+            content: `Provide exactly 4 concise plain-text bullet insights (starting each line with "• ") on the following topic:\n\n${prompt.trim()}`,
           },
         ],
-        generationConfig: {
-          maxOutputTokens: 300,
-        },
+        max_completion_tokens: 300,
       }),
       signal: controller.signal,
     });
@@ -70,20 +68,17 @@ async function generateReport(
     }
 
     const data = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
+      choices?: Array<{
+        message?: { content?: string | null };
       }>;
     };
-    const text = data.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text ?? "")
-      .join("")
-      .trim();
+    const text = data.choices?.[0]?.message?.content?.trim();
 
     if (!text) {
       return { source: "fallback", report: buildFallbackReport(prompt) };
     }
 
-    return { source: "gemini", report: text };
+    return { source: "openai", report: text };
   } catch {
     return { source: "fallback", report: buildFallbackReport(prompt) };
   } finally {
@@ -292,8 +287,8 @@ export async function POST(req: Request) {
 
   const { source, report } = await generateReport(
     prompt,
-    config.geminiApiKey,
-    config.geminiModel
+    config.openaiApiKey,
+    config.openaiModel
   );
 
   return NextResponse.json(

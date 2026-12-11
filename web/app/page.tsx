@@ -98,7 +98,7 @@ interface AgentStepState {
   payTxHash?: string;
   payExplorerUrl?: string;
   reportStatus?: string;
-  reportSource?: "gemini" | "fallback";
+  reportSource?: "openai" | "fallback";
   reportText?: string;
   errorText?: string;
 }
@@ -865,7 +865,7 @@ export default function HomePage() {
 
       const data3 = (await res3.json()) as {
         ok?: boolean;
-        source?: "gemini" | "fallback";
+        source?: "openai" | "fallback";
         report?: string;
         error?: string;
         retryAfterSeconds?: number;
@@ -918,7 +918,7 @@ export default function HomePage() {
         id: `session-settled-${data2.txHash}`,
         kind: "settled",
         label: "Settled $0.10 USDC via HTTP 402",
-        detail: `Request ${formatShortAddress(challenge.requestId)} · ${data3.source === "gemini" ? "Gemini" : "Fallback"}`,
+        detail: `Request ${formatShortAddress(challenge.requestId)} · ${data3.source === "openai" ? "OpenAI" : "Fallback"}`,
         txHash: data2.txHash,
         explorerUrl: data3.explorerUrl || data2.explorerUrl,
       });
@@ -1625,7 +1625,7 @@ export default function HomePage() {
                       </span>
                       {agentState.reportSource === "fallback" && (
                         <span className="rounded-md bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 text-amber-200">
-                          Static report — Gemini unavailable
+                          Static report — OpenAI unavailable
                         </span>
                       )}
                     </div>
